@@ -1,229 +1,103 @@
 package taskLogic;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.*;
-import java.util.regex.Pattern;
 
 public class TaskManager {
 
     private static final String NL = System.lineSeparator();
 
-    private List<Task>  tasks;
-    private Set<String> titles;
-    private Map<String, List<Task>> tasksByPriority;
+    public void addTask(Task task) throws TaskAlreadyExistsException, SQLException {
+        String checkSql = "SELECT COUNT(*) FROM tasks WHERE title = ?";
+        String insertSql = "INSERT INTO tasks (title, priority, is_completed) VALUES (?, ?, ?)";
 
-    public TaskManager(){
-        this.tasks = new ArrayList<>();
-        this.titles = new HashSet<>();
-        this.tasksByPriority = new HashMap<>();
-    }
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement checkStmt = connection.prepareStatement(checkSql)) {
 
-    public void addTask(Task task) throws TaskAlreadyExistsException {
-        String title = task.getTitle();
-        if(titles.contains(title)){
-           throw new TaskAlreadyExistsException("Задача \"" + title + "\" уже добавлена");
-        }
+            checkStmt.setString(1, task.getTitle());
+            try (ResultSet rs = checkStmt.executeQuery()) {
+                if (rs.next() && rs.getInt(1) > 0) {
+                    throw new TaskAlreadyExistsException("Задача \"" + task.getTitle() + "\" уже добавлена");
+                }
+            }
 
-        tasks.add(task);
-        titles.add(task.getTitle());
-
-        String priorityKey = task.priorityKey();
-        if(tasksByPriority.containsKey(priorityKey)){
-            List<Task> list = tasksByPriority.get(priorityKey);
-            list.add(task);
-        }
-        else{
-            List<Task> newList = new ArrayList<>();
-            newList.add(task);
-            tasksByPriority.put(priorityKey, newList);
-        }
-
-    }
-
-    public void removeTask(String title) throws TaskNotFoundException{
-        if(!titles.contains(title)){
-            throw new TaskNotFoundException("Задача \"" + title + "\" не найдена");
-        }
-
-        Iterator<Task> it = tasks.iterator();
-        while (it.hasNext()){
-            Task t = it.next();
-            if(t.getTitle().equals(title)){
-                String priorityKey = t.priorityKey();
-                tasksByPriority.get(priorityKey).remove(t);
-                it.remove();
-                break;
+            try (PreparedStatement insertStmt = connection.prepareStatement(insertSql)) {
+                insertStmt.setString(1, task.getTitle());
+                insertStmt.setInt(2, task.getPriority());
+                insertStmt.setBoolean(3, task.isCompleted());
+                insertStmt.executeUpdate();
             }
         }
-        titles.remove(title);
     }
 
-    public void markCompleted(String title)throws TaskNotFoundException {
-        if(!titles.contains(title)){
-            throw new TaskNotFoundException("Задача \"" + title + "\" не найдена");
-        }
-        for(Task task : tasks){
-            if(task.getTitle().equals(title)){
-                task.markCompleted(true);
-                return;
+    public void removeTask(String title) throws TaskNotFoundException, SQLException {
+        String sql = "DELETE FROM tasks WHERE title = ?";
+
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setString(1, title);
+            int deleted = stmt.executeUpdate();
+            if (deleted == 0) {
+                throw new TaskNotFoundException("Задача \"" + title + "\" не найдена");
             }
         }
-
     }
 
-    public void printAll(){
+    public void markCompleted(String title) throws TaskNotFoundException, SQLException {
+        String sql = "UPDATE tasks SET is_completed = TRUE WHERE title = ?";
+
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setString(1, title);
+            int updated = stmt.executeUpdate();
+            if (updated == 0) {
+                throw new TaskNotFoundException("Задача \"" + title + "\" не найдена");
+            }
+        }
+    }
+
+    public List<Task> findAll() throws SQLException {
+        String sql = "SELECT * FROM tasks ORDER BY id";
+        List<Task> result = new ArrayList<>();
+
+        try(Connection connection = DbConfig.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql);
+        ResultSet rs = statement.executeQuery()){
+            while(rs.next()){
+                String title = rs.getString("title");
+                int priority = rs.getInt("priority");
+                boolean is_completed = rs.getBoolean("is_completed");
+                result.add(new Task(title,priority,is_completed));
+            }
+        }
+        return result;
+    }
+
+    public void printAll() throws SQLException {
         System.out.println("=== Все задачи ===");
-        for(Task task : tasks){
+        for(Task task : findAll()){
             task.printInfo();
         }
     }
 
-    public void printByPriority(String priority){
-        List<Task> list = tasksByPriority.get(priority);
-        if(list == null || list.isEmpty()){
-            System.out.println("Задач с приоритетом " + priority + " нет.");
-            return;
-        }
-        System.out.println("=== Задачи с приоритетом " + priority + " ===");
-        for(Task task : list){
-            task.printInfo();
+    public int count() throws SQLException {
+        String sql = "SELECT COUNT(*) FROM tasks";
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+            rs.next();
+            return rs.getInt(1);
         }
     }
 
-    public void printCompleted() {
-        boolean contain = false;
-        for (Task task : tasks) {
-            if (task.isCompleted()) {
-                if(!contain){
-                    System.out.println("=== Выполненные задачи ===");
-                    contain = true;
-                }
-                task.printInfo();
-            }
-        }
-        if(!contain) {
-            System.out.println("Выполненных задач нет.");
-        }
-    }
-
-    public int count(){
-        return tasks.size();
-    }
-
-    public void printReversed(){
-
-        List<Task> copy = new ArrayList<>(tasks);
-        Collections.reverse(copy);
-        if(copy.isEmpty()){
-            System.out.println("Список пуст");
-        }
-        else {
-            System.out.println(NL + "=== Обратный порядок ===");
-            for(Task task : copy){
-            task.printInfo();
-                }
-        }
-    }
-
-    public void printShuffled(){
-        List<Task> copy = new ArrayList<>(tasks);
-        Collections.shuffle(copy);
-        if(copy.isEmpty()){
-            System.out.println("Список пуст");
-        }
-        else {
-            System.out.println(NL + "=== Случайный порядок ===");
-            for (Task task : copy) {
-                task.printInfo();
-            }
-        }
-    }
-
-    public int getMaxPriority(){
-        int max = 0;
-        for(Task task :tasks){
-            if(task.getPriority() > max){
-                max = task.getPriority();
-            }
-        }
-        return max;
-    }
-
-    public int countByPriority(String priority){
-        List<Task> list = tasksByPriority.get(priority);
-        if(list == null){
-            return 0;
-        }
-        return list.size();
-    }
-
-
-    public void printSortedByPriorityDesc(){
-        List<Task> list = new ArrayList<>(tasks);
-        if(list.isEmpty()){
-            System.out.println("Список пуст");
-            return;
-        }
-        Comparator<Task> byPriorityDesc = new Comparator<Task>() {
-            @Override
-            public int compare(Task t1, Task t2) {
-                return Integer.compare(t2.getPriority(), t1.getPriority());
-            }
-        };
-        Collections.sort(list, byPriorityDesc);
-        System.out.println(NL + "=== Задачи по приоритету (от высокого) ===");
-        for(Task task : list){
-            task.printInfo();
-        }
-    }
-
-
-    public void printSortedByTitle(){
-        List<Task> list = new ArrayList<>(tasks);
-        if(list.isEmpty()){
-            System.out.println("Список пуст");
-            return;
-        }
-        Comparator<Task> byTitle = new Comparator<Task>() {
-            @Override
-            public int compare(Task t1, Task t2) {
-                return t1.getTitle().compareTo(t2.getTitle());
-            }
-        };
-        System.out.println(NL + "=== Задачи по алфавиту ===");
-        Collections.sort(list, byTitle);
-        for(Task task : list){
-            task.printInfo();
-        }
-    }
-
-
-
-    public void printSortedByStatus(){
-      List<Task> list = new ArrayList<>(tasks);
-      if(list.isEmpty()){
-          System.out.println("Список пуст");
-          return;
-      }
-      Comparator<Task> byStatus = new Comparator<Task>() {
-            @Override
-            public int compare(Task t1, Task t2) {
-                return Boolean.compare(t1.isCompleted(), t2.isCompleted());
-            }
-        };
-      System.out.println(NL + "=== Задачи по статусу ===");
-      Collections.sort(list, byStatus);
-      for(Task task : list){
-          task.printInfo();
-      }
-    }
-
-    public String buildReport() {
+    public String buildReport() throws SQLException {
         StringBuilder sb = new StringBuilder(250);
+        List<Task> tasks = findAll();
         sb.append("=== ОТЧЁТ ПО ЗАДАЧАМ ===").append(NL).append(NL);
-        sb.append("Всего задач: ").append(tasks.size());
+        sb.append("Всего задач: ").append(count());
 
         int done = 0;
         for(Task task : tasks){
@@ -242,30 +116,117 @@ public class TaskManager {
         return sb.toString();
     }
 
-    public void saveToFile(Path path) throws IOException{
-        List<String> lines = new ArrayList<>();
-        for (Task task : tasks){
-            String line = task.getTitle() + " | " + task.getPriority() + " | " + task.isCompleted();
-            lines.add(line);
+    public Task findByTitle(String title) throws SQLException{
+        String sql = "SELECT * FROM tasks WHERE title = ?";
+
+        try(Connection connection = DbConfig.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql)){
+            statement.setString(1, title);
+            try(ResultSet resultSet = statement.executeQuery()){
+                if(resultSet.next()){
+                    String taskTitle = resultSet.getString("title");
+                    int priority  = resultSet.getInt("priority");
+                    boolean is_completed = resultSet.getBoolean("is_completed");
+                    Task task = new Task(taskTitle,priority,is_completed);
+                    return task;
+                }
+            }
         }
-        Files.write(path, lines);
+        return null;
     }
 
-    public void loadFromFile(Path path) throws IOException{
-        List<String> lines = Files.readAllLines(path);
-        for(String line : lines){
-            String[] parts = line.split(Pattern.quote(" | "));
-            String title = parts[0];
-            int priority = Integer.parseInt(parts[1]);
-            boolean completed = Boolean.parseBoolean(parts[2]);
-            Task task = new Task(title, priority, completed);
-            try{
-                addTask(task);
-            } catch (TaskAlreadyExistsException e) {
-                System.out.println("Задача уже загружена/ задача с таким именем уже существует.");
-                continue;
+    public void printByPriority(String priority)throws SQLException {
+        String sql = "SELECT * FROM tasks WHERE priority = ? ORDER by id";
+        int priorityNum = switch (priority) {
+            case "HIGH" -> 3;
+            case "MEDIUM" -> 2;
+            case "LOW" -> 1;
+            default -> 0;
+        };
+
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setInt(1, priorityNum);
+            try (ResultSet rs = statement.executeQuery()) {
+                boolean found = false;
+                while(rs.next()) {
+                    found = true;
+                    String title = rs.getString("title");
+                    int prior = rs.getInt("priority");
+                    boolean is_completed = rs.getBoolean("is_completed");
+                    int id = rs.getInt("id");
+                    System.out.println(id + ". " + title + ". Приоритет - " + prior + ". Статус выполнения - " + is_completed);
+                }
+                if(!found){
+                    System.out.println("Задач с приоритетом " + priority + " нет.");
+                }
+            }
+
+        }
+    }
+
+    public void changePriority(String title, int priority) throws SQLException, TaskNotFoundException {
+        String sql = "UPDATE tasks SET priority = ? WHERE title = ?";
+
+        try(Connection connection = DbConfig.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql)){
+            statement.setInt(1, priority);
+            statement.setString(2,title);
+
+            int updated = statement.executeUpdate();
+
+            if( updated == 0){
+                throw new TaskNotFoundException("Задача \"" + title + "\" не найдена.");
             }
         }
     }
 
+    public void printCompleted() throws SQLException{
+        String sql = "SELECT * FROM tasks WHERE is_completed = TRUE";
+        List<Task> tasks = new ArrayList<>();
+        try(Connection connection = DbConfig.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql);
+        ResultSet rs = statement.executeQuery()){
+            while(rs.next()){
+                String title = rs.getString("title");
+                int priority = rs.getInt("priority");
+                boolean completed = rs.getBoolean("is_completed");
+                tasks.add(new Task(title,priority,completed));
+            }
+        }
+        int i = 1;
+        for(Task task : tasks){
+            System.out.println(i + ". " + task.getTitle());
+            i++;
+        }
+    }
+
+    public int getMaxPriority() throws SQLException {
+        String sql = "SELECT MAX(priority) FROM tasks";
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+            rs.next();
+            return rs.getInt(1); // если таблица пуста, вернёт 0
+        }
+    }
+
+    public int countByPriority(String priority) throws SQLException {
+        int priorityNum = switch (priority) {
+            case "HIGH" -> 3;
+            case "MEDIUM" -> 2;
+            case "LOW" -> 1;
+            default -> 0;
+        };
+
+        String sql = "SELECT COUNT(*) FROM tasks WHERE priority = ?";
+        try (Connection connection = DbConfig.getConnection();
+             PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setInt(1, priorityNum);
+            try (ResultSet rs = stmt.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
 }

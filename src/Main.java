@@ -1,59 +1,45 @@
-import taskLogic.Task;
-import taskLogic.TaskAlreadyExistsException;
-import taskLogic.TaskManager;
-import taskLogic.TaskNotFoundException;
+import taskLogic.*;
 
-import java.io.IOException;
-import java.nio.file.Path;
+import java.sql.SQLException;
 
 public class Main {
     public static void main(String[] args) {
         TaskManager manager = new TaskManager();
-        try {
-            manager.addTask(new Task("Купить молоко", 1));
-            manager.addTask(new Task("Учить программирование", 3));
-            manager.addTask(new Task("Обнять жену", 3));
-            manager.addTask(new Task("Помыть посуду", 2));
-            manager.addTask(new Task("Почитать книгу", 1));
-            manager.addTask(new Task("Купить молоко", 1));
-        } catch (TaskAlreadyExistsException e) {
-            System.out.println("Поймали: " + e.getMessage());
-        }
-        try {
-            manager.markCompleted("Обнять жену");
-            manager.markCompleted("Купить молоко");
-            manager.markCompleted("Несуществующая");
-        } catch (TaskNotFoundException e) {
-            System.out.println("Поймали: " + e.getMessage());
-        }
+        Task [] tasks = {
+                new Task("Доделать урок", 3),
+                new Task("Раслабиться после занятия", 2),
+                new Task("Попить чай", 1),
+                new Task("Позвонить жене", 3),
+                new Task("Закинуть стирку", 2),
+                new Task("Помыться", 3),
 
-        Path file = Path.of("tasks.txt");
-
-        try {
-            manager.saveToFile(file);
-        } catch (IOException e) {
-            System.out.println("Ошибка сохранения: " + e.getMessage());
-        }
-
-        TaskManager loadedManager = new TaskManager();
-
+        };
         try{
-            loadedManager.loadFromFile(file);
-            System.out.println("\n=== Загружено из файла ===");
-            loadedManager.printAll();
-        } catch (IOException e) {
-            System.out.println("Ошибка загрузки: " + e.getMessage());
+            for(Task task : tasks){
+                try {
+                    manager.addTask(task);
+                }
+                catch (TaskAlreadyExistsException e) {
+                    System.out.println("Ошибка: " + e.getMessage());
+                }
+
+            }
+
+            manager.removeTask("Раслабиться после занятия");
+            manager.changePriority("Попить чай", 1);
+            manager.markCompleted("Попить чай");
+            manager.printAll();
+            System.out.println("Всего задач: " + manager.count());
+            manager.printCompleted();
+        } catch (SQLException e) {
+            System.out.println("Ошибка БД: " + e.getMessage());
+        }
+        catch (TaskNotFoundException e){
+            System.out.println(e.getMessage());;
         }
 
-        try{
-            com.fasterxml.jackson.databind.ObjectMapper mapper =  new com.fasterxml.jackson.databind.ObjectMapper();
-            Task jsonTask = new Task("Проверить Maven", 3 ,false);
-            String jsonString = mapper.writeValueAsString(jsonTask);
-            System.out.println("\n=== Объект в формате JSON ===");
-            System.out.println(jsonString);
-        } catch (Exception e) {
-            System.out.println("Ошибка JSON: " + e.getMessage());
-        }
+
+
 
     }
 }
